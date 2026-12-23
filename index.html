@@ -1,0 +1,1469 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>素養雙人對戰 | 國中小核心素養互動教學網</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Noto Sans TC -->
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@500;700;900&display=swap" rel="stylesheet" />
+  <!-- MediaPipe Hands for Finger Counting -->
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+
+  <style>
+    body {
+      font-family: 'Noto Sans TC', sans-serif;
+      background-color: #eef6fc;
+      background-image:
+        linear-gradient(to right, rgba(37, 99, 235, 0.06) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(37, 99, 235, 0.06) 1px, transparent 1px);
+      background-size: 36px 36px;
+      user-select: none;
+      overflow-x: hidden;
+    }
+
+    .text-stroke {
+      text-shadow: 0 3px 0 rgba(15, 23, 42, 0.15);
+    }
+
+    @keyframes crownBounce {
+      0%, 100% { transform: translateY(0) rotate(-6deg) scale(1); }
+      50% { transform: translateY(-5px) rotate(6deg) scale(1.12); }
+    }
+    .animate-crown {
+      display: inline-block;
+      animation: crownBounce 1.1s infinite ease-in-out;
+    }
+
+    @keyframes shake {
+      0%, 100% { transform: translateX(0); }
+      20%, 60% { transform: translateX(-8px); }
+      40%, 80% { transform: translateX(8px); }
+    }
+    .animate-shake {
+      animation: shake 0.4s ease-in-out;
+    }
+
+    @keyframes pulseUrgent {
+      0%, 100% { transform: scale(1); }
+      50% { transform: scale(1.08); }
+    }
+    .urgent-timer {
+      animation: pulseUrgent 0.6s infinite;
+      border-color: #ef4444 !important;
+      color: #ef4444 !important;
+    }
+
+    .card-shadow {
+      box-shadow: 0 8px 20px -4px rgba(15, 23, 42, 0.1), 0 4px 8px -4px rgba(15, 23, 42, 0.05);
+    }
+
+    .btn-3d {
+      transition: all 0.12s ease;
+      box-shadow: 0 5px 0 rgba(15, 23, 42, 0.18);
+    }
+    .btn-3d:active {
+      transform: translateY(3px);
+      box-shadow: 0 2px 0 rgba(15, 23, 42, 0.18);
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col text-slate-800">
+
+  <!-- =====================================================================
+       【老師設定區】請將 Google Apps Script 部署後的網址貼在下方引號內
+       若保持空字串 ""，網頁會自動啟用本地暫存榜單（無預設假資料）
+  ====================================================================== -->
+  <script>
+    const CONFIG = {
+      SHEET_API_URL: "https://script.google.com/macros/s/AKfycbz4IeVHpx9CWcQy-s1I9Ygx8ycf6OBMFQxlMnx4OpfNa5yd0r7rYbQj8pVM5Xwyhp2Q/exec", // <-- 請在此貼上您的 Google Apps Script 網頁應用程式 URL
+      QUESTIONS_PER_ROUND: 7, // 每回合 7 題 (簡單2 + 中級2 + 困難3)
+      DUEL_TIME_LIMIT: 10,    // 雙人模式每題 10 秒
+      DUEL_CORRECT_SCORE: 100,// 雙人答對加分
+      DUEL_WRONG_SCORE: -50,  // 雙人答錯扣分
+      GESTURE_HOLD_MS: 750    // 手勢穩定維持 0.75 秒送出答案（防誤判）
+    };
+  </script>
+
+  <!-- ==================== 1. 主頁面 (HOME VIEW) ==================== -->
+  <main id="view-home" class="flex-1 flex flex-col items-center justify-center p-6 relative">
+    <!-- 右上角雲端狀態提示 -->
+    <div class="absolute top-4 right-4 flex items-center gap-2 bg-white/90 backdrop-blur px-3.5 py-1.5 rounded-full border border-slate-200 text-xs font-bold text-slate-600 shadow-sm">
+      <span id="cloud-status-dot" class="w-2.5 h-2.5 rounded-full bg-amber-400"></span>
+      <span id="cloud-status-text">單機模式（尚未綁定試算表）</span>
+    </div>
+
+    <!-- 標題 Logo -->
+    <div class="text-center mb-10">
+      <div class="text-5xl mb-2 animate-crown">👑</div>
+      <h1 class="text-5xl md:text-6xl font-black tracking-wider text-slate-800 text-stroke">
+        素養<span class="text-emerald-600">雙人</span><span class="text-blue-600">對戰</span>
+      </h1>
+      <p class="mt-3 text-slate-500 font-bold text-base md:text-lg">
+        10大核心素養領域 × 鏡頭比數字極速搶答
+      </p>
+    </div>
+
+    <!-- 雙模式主選單卡片 -->
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-6 w-full max-w-2xl mb-8">
+      <!-- 雙人對戰模式 -->
+      <button onclick="openNameModal('duel')" class="btn-3d group bg-emerald-500 hover:bg-emerald-600 text-white rounded-3xl p-8 flex flex-col items-center justify-center border-4 border-emerald-700/20 cursor-pointer">
+        <div class="text-6xl mb-4 group-hover:scale-110 transition-transform">🧑‍🤝‍🧑</div>
+        <h2 class="text-3xl font-black tracking-wide mb-2">雙人對戰模式</h2>
+        <p class="text-emerald-100 font-bold text-base">同台競技，7題搶答比高分</p>
+      </button>
+
+      <!-- 單人速度模式 -->
+      <button onclick="openNameModal('solo')" class="btn-3d group bg-blue-600 hover:bg-blue-700 text-white rounded-3xl p-8 flex flex-col items-center justify-center border-4 border-blue-800/20 cursor-pointer">
+        <div class="text-6xl mb-4 group-hover:scale-110 transition-transform">⏱️</div>
+        <h2 class="text-3xl font-black tracking-wide mb-2">單人速度模式</h2>
+        <p class="text-blue-100 font-bold text-base">挑戰自我，7題全對極速通關</p>
+      </button>
+    </div>
+
+    <!-- 排行榜與操作說明按鈕 -->
+    <div class="flex flex-wrap items-center justify-center gap-4">
+      <button onclick="openLeaderboard()" class="btn-3d bg-white hover:bg-amber-50 text-slate-800 border-2 border-slate-200 px-8 py-3.5 rounded-2xl font-black text-xl flex items-center gap-2.5 cursor-pointer">
+        <span>🏆</span> 榮譽排行榜
+      </button>
+      <button onclick="toggleHelpModal(true)" class="btn-3d bg-white hover:bg-slate-50 text-slate-600 border-2 border-slate-200 px-6 py-3.5 rounded-2xl font-bold text-lg flex items-center gap-2 cursor-pointer">
+        <span>📖</span> 玩法與手勢說明
+      </button>
+    </div>
+  </main>
+
+  <!-- ==================== 開局前輸入姓名彈窗 ==================== -->
+  <div id="modal-name" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm hidden items-center justify-center p-4 z-50">
+    <div class="bg-white rounded-3xl max-w-lg w-full p-7 card-shadow border-2 border-slate-100">
+      <h3 id="modal-name-title" class="text-2xl font-black text-center text-slate-800 mb-2">請輸入玩家姓名</h3>
+      <p class="text-center text-slate-500 text-sm font-bold mb-6">成績將同步登錄至榮譽排行榜</p>
+
+      <!-- 單人輸入區 -->
+      <div id="input-solo-group" class="hidden space-y-4">
+        <div>
+          <label class="block text-sm font-black text-blue-600 mb-1.5">挑戰者姓名 / 班級座號</label>
+          <input id="input-solo-name" type="text" maxlength="12" placeholder="例如：701 王小明"
+            class="w-full px-4 py-3.5 rounded-xl border-2 border-blue-200 focus:border-blue-600 focus:outline-none text-lg font-bold" />
+        </div>
+      </div>
+
+      <!-- 雙人輸入區 -->
+      <div id="input-duel-group" class="hidden grid-cols-1 sm:grid-cols-2 gap-4">
+        <div class="bg-emerald-50 p-4 rounded-2xl border-2 border-emerald-200">
+          <label class="block text-sm font-black text-emerald-700 mb-1.5">左側：玩家 1（翡翠綠）</label>
+          <input id="input-p1-name" type="text" maxlength="10" placeholder="輸入玩家1姓名"
+            class="w-full px-3.5 py-2.5 rounded-xl border-2 border-emerald-300 focus:border-emerald-600 focus:outline-none text-base font-bold bg-white" />
+        </div>
+        <div class="bg-blue-50 p-4 rounded-2xl border-2 border-blue-200">
+          <label class="block text-sm font-black text-blue-700 mb-1.5">右側：玩家 2（寶石藍）</label>
+          <input id="input-p2-name" type="text" maxlength="10" placeholder="輸入玩家2姓名"
+            class="w-full px-3.5 py-2.5 rounded-xl border-2 border-blue-300 focus:border-blue-600 focus:outline-none text-base font-bold bg-white" />
+        </div>
+      </div>
+
+      <div class="mt-6 flex gap-3">
+        <button onclick="closeNameModal()" class="flex-1 py-3.5 rounded-xl font-bold text-slate-600 bg-slate-100 hover:bg-slate-200 cursor-pointer">
+          取消
+        </button>
+        <button onclick="confirmStartGame()" class="flex-2 w-2/3 py-3.5 rounded-xl font-black text-white bg-indigo-600 hover:bg-indigo-700 shadow-lg cursor-pointer text-lg">
+          開啟鏡頭並開始挑戰 🚀
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== 2. 雙人對戰頁面 (DUEL VIEW - 滿版一屏自適應) ==================== -->
+  <section id="view-duel" class="hidden h-screen overflow-hidden flex-col px-4 py-2.5 max-w-[1440px] w-full mx-auto">
+    <!-- 頂部工具列 (固定精簡高度) -->
+    <div class="flex-none flex items-center justify-between mb-2">
+      <button onclick="exitToHome()" class="bg-white hover:bg-slate-100 text-slate-600 px-3 py-1 rounded-xl font-bold text-xs md:text-sm border border-slate-200 cursor-pointer shadow-sm">
+        ← 結束對戰
+      </button>
+      <div class="bg-white px-4 py-1 rounded-full border border-slate-200 font-black text-xs md:text-sm text-slate-600 shadow-sm">
+        回合進度：<span id="duel-progress" class="text-indigo-600">1 / 7</span>
+      </div>
+      <div class="text-xs font-bold text-slate-400 hidden sm:block">
+        鍵盤備援：玩家1按 [1~4] ｜ 玩家2按 [7~0]
+      </div>
+    </div>
+
+    <!-- 主三欄對戰區域 (自動填滿剩餘螢幕高度) -->
+    <div class="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-stretch">
+
+      <!-- 左側欄：玩家 1 (翡翠綠) -->
+      <div class="lg:col-span-4 flex flex-col min-h-0 bg-white rounded-3xl p-3 card-shadow border-2 border-emerald-200">
+        <!-- 計分板 -->
+        <div class="flex-none bg-emerald-500 text-white rounded-2xl px-4 py-2 flex items-center justify-between mb-2.5 shadow-sm">
+          <div class="flex items-center gap-2 min-w-0">
+            <span id="p1-crown" class="text-xl hidden animate-crown">👑</span>
+            <span id="p1-display-name" class="font-black text-base md:text-lg truncate">玩家 1</span>
+          </div>
+          <div class="flex-none font-black text-xl md:text-2xl ml-2"><span id="p1-score">0</span> 分</div>
+        </div>
+
+        <!-- 視訊框 (隨視窗高度自動伸縮，不撐破版面) -->
+        <div class="relative flex-1 min-h-0 bg-slate-900 rounded-2xl overflow-hidden border-4 border-emerald-500 flex items-center justify-center">
+          <canvas id="canvas-p1" class="w-full h-full object-cover"></canvas>
+          <div id="p1-cam-fallback" class="absolute inset-0 flex flex-col items-center justify-center text-white/80 text-center p-4 hidden">
+            <span class="text-3xl mb-1">📷</span>
+            <p class="text-xs font-bold">未偵測到鏡頭<br/>請直接點擊中央選項或按鍵盤 1~4</p>
+          </div>
+          <!-- 手勢鎖定進度條 -->
+          <div class="absolute bottom-0 inset-x-0 h-2 bg-black/40">
+            <div id="p1-hold-bar" class="h-full bg-emerald-400 w-0 transition-all duration-75"></div>
+          </div>
+        </div>
+
+        <!-- 手勢識別狀態 -->
+        <div class="flex-none mt-2.5 flex items-center justify-between bg-emerald-50 border border-emerald-200 rounded-xl px-3.5 py-1.5">
+          <span class="text-xs font-bold text-emerald-700">手勢辨識</span>
+          <span id="p1-gesture-text" class="font-black text-sm md:text-base text-emerald-800">等待比出 1~4</span>
+        </div>
+      </div>
+
+      <!-- 中央欄：拉鋸進度條 + 類別 + 題目 + 10秒倒數 + 選項 -->
+      <div class="lg:col-span-4 flex flex-col justify-between min-h-0 bg-white/95 rounded-3xl p-3.5 card-shadow border border-slate-200">
+        <!-- 知識王風格：雙方分數拉鋸進度條 -->
+        <div class="flex-none">
+          <div class="flex justify-between text-xs font-black mb-1">
+            <span class="text-emerald-600">雙方分數拉鋸</span>
+            <span id="duel-status-banner" class="text-slate-500">搶答中！比出 1~4</span>
+          </div>
+          <div class="w-full h-3.5 bg-blue-600 rounded-full overflow-hidden p-0.5 border border-slate-300 shadow-inner flex">
+            <div id="tug-of-war-bar" class="h-full bg-emerald-500 rounded-l-full transition-all duration-500" style="width: 50%;"></div>
+          </div>
+        </div>
+
+        <!-- 題目類別 (不顯示難易度) -->
+        <div class="flex-none text-center my-1.5">
+          <span id="duel-category" class="inline-block bg-slate-800 text-white font-black text-xs md:text-sm px-4 py-1 rounded-full tracking-wide shadow-sm">
+            媒體識讀與資訊判別
+          </span>
+        </div>
+
+        <!-- 題目卡片 (彈性高度) -->
+        <div id="duel-question-box" class="flex-1 min-h-[76px] max-h-[140px] bg-slate-50 border-2 border-slate-200 rounded-2xl px-4 py-2.5 flex items-center justify-center text-center">
+          <h2 id="duel-question-text" class="text-lg md:text-xl font-black text-slate-800 leading-snug">
+            題目載入中...
+          </h2>
+        </div>
+
+        <!-- 10 秒圓形倒數計時器 -->
+        <div class="flex-none flex justify-center my-1.5">
+          <div id="duel-timer-circle" class="w-12 h-12 md:w-14 md:h-14 rounded-full border-4 border-blue-600 bg-white flex items-center justify-center font-black text-xl md:text-2xl text-blue-700 shadow-sm">
+            10
+          </div>
+        </div>
+
+        <!-- 4 個選項按鈕 (對應手勢 1~4) -->
+        <div id="duel-options" class="flex-none space-y-2">
+          <!-- JS 動態生成 1~4 選項 -->
+        </div>
+      </div>
+
+      <!-- 右側欄：玩家 2 (寶石藍) -->
+      <div class="lg:col-span-4 flex flex-col min-h-0 bg-white rounded-3xl p-3 card-shadow border-2 border-blue-200">
+        <!-- 計分板 -->
+        <div class="flex-none bg-blue-600 text-white rounded-2xl px-4 py-2 flex items-center justify-between mb-2.5 shadow-sm">
+          <div class="flex items-center gap-2 min-w-0">
+            <span id="p2-crown" class="text-xl hidden animate-crown">👑</span>
+            <span id="p2-display-name" class="font-black text-base md:text-lg truncate">玩家 2</span>
+          </div>
+          <div class="flex-none font-black text-xl md:text-2xl ml-2"><span id="p2-score">0</span> 分</div>
+        </div>
+
+        <!-- 視訊框 -->
+        <div class="relative flex-1 min-h-0 bg-slate-900 rounded-2xl overflow-hidden border-4 border-blue-600 flex items-center justify-center">
+          <canvas id="canvas-p2" class="w-full h-full object-cover"></canvas>
+          <div id="p2-cam-fallback" class="absolute inset-0 flex flex-col items-center justify-center text-white/80 text-center p-4 hidden">
+            <span class="text-3xl mb-1">📷</span>
+            <p class="text-xs font-bold">未偵測到鏡頭<br/>請直接點擊中央選項或按鍵盤 7~0</p>
+          </div>
+          <!-- 手勢鎖定進度條 -->
+          <div class="absolute bottom-0 inset-x-0 h-2 bg-black/40">
+            <div id="p2-hold-bar" class="h-full bg-blue-400 w-0 transition-all duration-75"></div>
+          </div>
+        </div>
+
+        <!-- 手勢識別狀態 -->
+        <div class="flex-none mt-2.5 flex items-center justify-between bg-blue-50 border border-blue-200 rounded-xl px-3.5 py-1.5">
+          <span class="text-xs font-bold text-blue-700">手勢辨識</span>
+          <span id="p2-gesture-text" class="font-black text-sm md:text-base text-blue-800">等待比出 1~4</span>
+        </div>
+      </div>
+
+    </div>
+  </section>
+
+  <!-- ==================== 3. 單人速度模式頁面 (SOLO VIEW - 滿版一屏自適應) ==================== -->
+  <section id="view-solo" class="hidden h-screen overflow-hidden flex-col px-4 py-3 max-w-6xl w-full mx-auto">
+    <!-- 頂部返回 -->
+    <div class="flex-none flex items-center justify-between mb-2.5">
+      <button onclick="exitToHome()" class="bg-white hover:bg-slate-100 text-slate-600 px-3.5 py-1.5 rounded-xl font-bold text-xs md:text-sm border border-slate-200 cursor-pointer shadow-sm">
+        ← 放棄挑戰
+      </button>
+      <div class="text-xs font-bold text-slate-400">
+        提示：必須答對該題才會進入下一題（可比手勢 1~4 或直接點擊）
+      </div>
+    </div>
+
+    <!-- 雙欄式配置：左邊答題區 (55%)，右邊狀態與視訊區 (45%) -->
+    <div class="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+
+      <!-- 左側欄：類別 + 題目 + 選項 -->
+      <div class="lg:col-span-7 flex flex-col justify-between min-h-0 bg-white rounded-3xl p-5 md:p-6 card-shadow border border-slate-200">
+        <div class="flex-none">
+          <span id="solo-category" class="inline-block bg-slate-800 text-white font-black text-xs md:text-sm px-4 py-1.5 rounded-full">
+            自然科學與實驗探究
+          </span>
+        </div>
+
+        <div id="solo-question-box" class="flex-1 min-h-[90px] max-h-[160px] my-3 bg-slate-50 border-2 border-slate-200 rounded-2xl p-4 flex items-center justify-center text-center">
+          <h2 id="solo-question-text" class="text-xl md:text-2xl font-black text-slate-800 leading-snug">
+            題目載入中...
+          </h2>
+        </div>
+
+        <div id="solo-options" class="flex-none space-y-2.5">
+          <!-- JS 動態生成 1~4 選項 -->
+        </div>
+      </div>
+
+      <!-- 右側欄：頂部計時板與剩餘題數 + 即時視訊框 -->
+      <div class="lg:col-span-5 flex flex-col min-h-0 bg-white rounded-3xl p-4 card-shadow border-2 border-blue-200">
+        <!-- 頂部狀態資訊列 -->
+        <div class="flex-none bg-slate-800 text-white rounded-2xl p-3 mb-3 grid grid-cols-3 gap-2 text-center shadow-sm">
+          <div class="border-r border-slate-600 pr-2">
+            <div class="text-xs text-slate-400 font-bold">挑戰玩家</div>
+            <div id="solo-display-name" class="font-black text-sm md:text-base truncate mt-0.5 text-amber-300">挑戰者</div>
+          </div>
+          <div class="border-r border-slate-600 px-1">
+            <div class="text-xs text-slate-400 font-bold">累計時間</div>
+            <div id="solo-timer-text" class="font-black text-base md:text-lg mt-0.5 text-emerald-400 font-mono">00:00.00</div>
+          </div>
+          <div class="pl-1">
+            <div class="text-xs text-slate-400 font-bold">剩餘題數</div>
+            <div class="font-black text-base md:text-lg mt-0.5 text-sky-300"><span id="solo-remaining">7</span> / 7 題</div>
+          </div>
+        </div>
+
+        <!-- 視訊框 -->
+        <div class="relative flex-1 min-h-0 bg-slate-900 rounded-2xl overflow-hidden border-4 border-blue-600 flex items-center justify-center">
+          <canvas id="canvas-solo" class="w-full h-full object-cover"></canvas>
+          <div id="solo-cam-fallback" class="absolute inset-0 flex flex-col items-center justify-center text-white/80 text-center p-4 hidden">
+            <span class="text-4xl mb-2">📷</span>
+            <p class="text-sm font-bold">未偵測到鏡頭<br/>請直接點擊左側選項或按鍵盤 1~4</p>
+          </div>
+          <div class="absolute bottom-0 inset-x-0 h-2.5 bg-black/40">
+            <div id="solo-hold-bar" class="h-full bg-blue-400 w-0 transition-all duration-75"></div>
+          </div>
+        </div>
+
+        <!-- 手勢識別狀態 -->
+        <div class="flex-none mt-3 flex items-center justify-between bg-blue-50 border border-blue-200 rounded-xl px-4 py-2">
+          <span class="text-xs md:text-sm font-bold text-blue-700">目前手勢辨識</span>
+          <span id="solo-gesture-text" class="font-black text-base md:text-lg text-blue-800">請比出數字 1 ~ 4</span>
+        </div>
+      </div>
+
+    </div>
+  </section>
+
+  <!-- ==================== 4. 遊戲結算畫面 (RESULT VIEW) ==================== -->
+  <section id="view-result" class="hidden flex-1 flex-col items-center justify-center p-6">
+    <div class="bg-white rounded-3xl max-w-2xl w-full p-8 card-shadow border-2 border-slate-100 text-center">
+      <div id="result-icon" class="text-6xl mb-3 animate-crown">🏆</div>
+      <h2 id="result-title" class="text-3xl md:text-4xl font-black text-slate-800 mb-2">對戰結算</h2>
+      <p id="result-subtitle" class="text-slate-500 font-bold mb-6">成績已同步登錄至排行榜</p>
+
+      <!-- 雙人結算對照卡片 -->
+      <div id="result-duel-box" class="hidden grid-cols-1 sm:grid-cols-2 gap-4 mb-6">
+        <div id="res-p1-card" class="bg-emerald-50 border-2 border-emerald-300 rounded-2xl p-5">
+          <div class="text-sm font-black text-emerald-700 mb-1" id="res-p1-name">玩家 1</div>
+          <div class="text-4xl font-black text-emerald-600 my-2"><span id="res-p1-score">0</span> 分</div>
+          <div class="text-sm font-bold text-slate-600">
+            答對 <span id="res-p1-correct" class="text-emerald-600 font-black">0</span> 題 ｜
+            答錯 <span id="res-p1-wrong" class="text-rose-500 font-black">0</span> 題
+          </div>
+        </div>
+
+        <div id="res-p2-card" class="bg-blue-50 border-2 border-blue-300 rounded-2xl p-5">
+          <div class="text-sm font-black text-blue-700 mb-1" id="res-p2-name">玩家 2</div>
+          <div class="text-4xl font-black text-blue-600 my-2"><span id="res-p2-score">0</span> 分</div>
+          <div class="text-sm font-bold text-slate-600">
+            答對 <span id="res-p2-correct" class="text-blue-600 font-black">0</span> 題 ｜
+            答錯 <span id="res-p2-wrong" class="text-rose-500 font-black">0</span> 題
+          </div>
+        </div>
+      </div>
+
+      <!-- 單人結算卡片 -->
+      <div id="result-solo-box" class="hidden bg-blue-50 border-2 border-blue-200 rounded-2xl p-6 mb-6">
+        <div class="text-base font-black text-blue-700 mb-1" id="res-solo-name">玩家</div>
+        <div class="text-5xl font-black text-blue-600 my-3 font-mono" id="res-solo-time">00.00 秒</div>
+        <div class="text-sm font-bold text-slate-600">7 題素養挑戰全數通關！</div>
+      </div>
+
+      <div class="flex flex-wrap justify-center gap-4">
+        <button onclick="backToHomeFromResult()" class="btn-3d bg-slate-100 hover:bg-slate-200 text-slate-700 px-6 py-3.5 rounded-2xl font-black text-lg cursor-pointer">
+          返回主頁
+        </button>
+        <button onclick="openLeaderboard()" class="btn-3d bg-amber-400 hover:bg-amber-500 text-slate-900 px-7 py-3.5 rounded-2xl font-black text-lg cursor-pointer">
+          🏆 查看排行榜
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== 5. 榮譽排行榜頁面 (LEADERBOARD VIEW) ==================== -->
+  <section id="view-leaderboard" class="hidden flex-1 flex-col p-4 md:p-8 max-w-4xl w-full mx-auto">
+    <div class="flex items-center justify-between mb-6">
+      <h2 class="text-3xl md:text-4xl font-black text-slate-800 flex items-center gap-2">
+        <span>🏆</span> 榮譽排行榜
+      </h2>
+      <button onclick="exitToHome()" class="btn-3d bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 px-5 py-2.5 rounded-xl font-black text-base cursor-pointer">
+        ↩ 返回主頁
+      </button>
+    </div>
+
+    <!-- 雙榜單切換分頁 -->
+    <div class="grid grid-cols-2 gap-3 mb-4">
+      <button id="tab-solo-rank" onclick="switchRankTab('solo')" class="py-4 rounded-2xl font-black text-xl text-white bg-blue-600 shadow-md cursor-pointer transition-all">
+        ⏱️ 單人速度榜
+      </button>
+      <button id="tab-duel-rank" onclick="switchRankTab('duel')" class="py-4 rounded-2xl font-black text-xl text-emerald-800 bg-emerald-100 hover:bg-emerald-200 cursor-pointer transition-all">
+        ⚔️ 雙人對戰榜
+      </button>
+    </div>
+
+    <!-- 排行榜表格卡片 -->
+    <div class="bg-white rounded-3xl p-4 md:p-6 card-shadow border border-slate-200 flex-1">
+      <div id="rank-loading" class="text-center py-12 font-bold text-slate-400 hidden">
+        正在從雲端試算表同步最新名次...
+      </div>
+
+      <div class="overflow-x-auto">
+        <table class="w-full text-left border-collapse">
+          <thead>
+            <tr id="rank-table-head" class="border-b-2 border-slate-200 text-slate-500 text-sm md:text-base">
+              <th class="py-3 px-4">名次</th>
+              <th class="py-3 px-4">玩家姓名</th>
+              <th class="py-3 px-4">通關時間</th>
+              <th class="py-3 px-4">遊玩日期</th>
+            </tr>
+          </thead>
+          <tbody id="rank-table-body" class="divide-y divide-slate-100 font-bold text-base md:text-lg">
+            <!-- JS 動態渲染 -->
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== 玩法與手勢說明彈窗 ==================== -->
+  <div id="modal-help" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm hidden items-center justify-center p-4 z-50">
+    <div class="bg-white rounded-3xl max-w-xl w-full p-7 card-shadow">
+      <h3 class="text-2xl font-black text-slate-800 mb-4">📖 遊戲規則與手勢操作說明</h3>
+      <ul class="space-y-3 text-slate-600 font-bold text-sm md:text-base leading-relaxed">
+        <li>🎯 <span class="text-slate-900">題庫配比：</span>每局隨機從 10 大素養領域抽取 7 題（簡單 2、中級 2、困難 3）。</li>
+        <li>🔊 <span class="text-slate-900">語音朗讀搶答：</span>題目出現時會自動語音朗讀，朗讀完畢後才顯示選項並開始計時／解鎖作答。</li>
+        <li>🖐️ <span class="text-slate-900">比數字作答：</span>對著鏡頭比出 <span class="text-blue-600 font-black">1、2、3 或 4 根手指</span>，維持約 0.75 秒即可鎖定送出答案！</li>
+        <li>⚔️ <span class="text-emerald-600">雙人對戰模式：</span>同一鏡頭自動切割為左右兩半（左綠玩家1、右藍玩家2）。每題 10 秒搶答，先答對 +100 分、答錯 -50 分，時間到無人答題則不扣不加直接公布正解。</li>
+        <li>⏱️ <span class="text-blue-600">單人速度模式：</span>7 題全數答對才結束計時，答錯需重新選擇直到答對為止。</li>
+        <li>⌨️ <span class="text-slate-900">鍵盤與滑鼠備援：</span>若環境無鏡頭，可直接用滑鼠點擊選項，或用鍵盤（玩家1按 <code class="bg-slate-100 px-1.5 rounded">1~4</code>，玩家2按 <code class="bg-slate-100 px-1.5 rounded">7~0</code>）。</li>
+      </ul>
+      <button onclick="toggleHelpModal(false)" class="mt-6 w-full py-3 rounded-xl bg-slate-800 text-white font-black cursor-pointer">
+        我知道了！
+      </button>
+    </div>
+  </div>
+
+  <!-- 隱藏的原始視訊串流元素 -->
+  <video id="webcam-video" autoplay playsinline class="hidden"></video>
+
+  <!-- ==================== 完整 100 題素養題庫與核心遊戲引擎 ==================== -->
+  <script>
+    // 10 大類別 × 每類 10 題（初級3、中級3、高級4）= 共 100 題
+    const QUESTION_BANK = [
+      // 1. 媒體識讀與資訊判別
+      { id: 1, category: "媒體識讀與資訊判別", diff: "easy", q: "台灣政府官方網站的網域結尾通常是什麼？", opts: [".com.tw", ".org.tw", ".gov.tw", ".net.tw"], ans: 3 },
+      { id: 2, category: "媒體識讀與資訊判別", diff: "easy", q: "「震驚！某明星竟然做出這種事！」這類誇大標題稱為什麼？", opts: ["標題黨", "社論", "論文摘要", "官方公告"], ans: 1 },
+      { id: 3, category: "媒體識讀與資訊判別", diff: "easy", q: "收到「喝檸檬水可殺死所有癌細胞」轉傳訊息，第一步該怎麼做？", opts: ["立刻轉發", "查證事實查核中心", "照三餐喝", "按讚留言"], ans: 2 },
+      { id: 4, category: "媒體識讀與資訊判別", diff: "medium", q: "演算法只推播你喜歡看的新聞，讓人視野變窄的現象稱為什麼？", opts: ["蝴蝶效應", "同溫層效應", "破窗效應", "溫室效應"], ans: 2 },
+      { id: 5, category: "媒體識讀與資訊判別", diff: "medium", q: "想確認網路流傳的驚人照片是否為舊照挪用，最適合用哪種工具？", opts: ["以圖搜圖", "翻譯軟體", "螢幕錄影", "線上計算機"], ans: 1 },
+      { id: 6, category: "媒體識讀與資訊判別", diff: "medium", q: "網紅在影片中推薦商品並附上專屬購買連結，這通常屬於什麼？", opts: ["消保會報告", "商業業配", "醫學研究", "公益廣告"], ans: 2 },
+      { id: 7, category: "媒體識讀與資訊判別", diff: "hard", q: "詐騙集團用 AI 模仿親友臉孔與聲音打視訊借錢，這是哪種技術？", opts: ["深度偽造 Deepfake", "擴增實境 AR", "區塊鏈", "雲端運算"], ans: 1 },
+      { id: 8, category: "媒體識讀與資訊判別", diff: "hard", q: "某文章引用「美國大學研究」卻沒寫出處與年份，這缺乏哪項原則？", opts: ["娛樂性", "可驗證性", "排版美觀", "點擊率"], ans: 2 },
+      { id: 9, category: "媒體識讀與資訊判別", diff: "hard", q: "同一場抗議，A媒體只拍衝突、B媒體只拍靜坐，展現媒體的哪種特性？", opts: ["絕對客觀", "框架與取景建構", "畫質決定真相", "隨機剪輯"], ans: 2 },
+      { id: 10, category: "媒體識讀與資訊判別", diff: "hard", q: "看到引發強烈憤怒的網路爆料文時，媒體素養的第一步是什麼？", opts: ["覺察情緒暫緩轉傳", "立刻肉搜公審", "截圖發匿名社團", "檢舉反對者"], ans: 1 },
+
+      // 2. 資訊安全與數位公民
+      { id: 11, category: "資訊安全與數位公民", diff: "easy", q: "下列哪一組密碼的安全性最高？", opts: ["12345678", "abcd1234", "自己的生日", "Tw#9mK2$pL"], ans: 4 },
+      { id: 12, category: "資訊安全與數位公民", diff: "easy", q: "使用完學校公用電腦後，離開前最重要的動作是什麼？", opts: ["關掉螢幕", "登出所有帳號", "拔掉滑鼠", "調暗螢幕"], ans: 2 },
+      { id: 13, category: "資訊安全與數位公民", diff: "easy", q: "收到「包裹無法投遞」且網址是奇怪亂碼的簡訊，這最可能是？", opts: ["系統升級", "釣魚簡訊詐騙", "免費抽獎", "物流通知"], ans: 2 },
+      { id: 14, category: "資訊安全與數位公民", diff: "medium", q: "開啟帳號「兩步驟驗證」後，輸入密碼外還需要什麼才能登入？", opts: ["再輸一次密碼", "動態驗證碼", "回答星座", "畫出圖案"], ans: 2 },
+      { id: 15, category: "資訊安全與數位公民", diff: "medium", q: "寫報告直接複製維基百科整段文字且未註明出處，這觸犯了什麼？", opts: ["妨害秘密", "侵害著作權", "毀損公物", "偽造文書"], ans: 2 },
+      { id: 16, category: "資訊安全與數位公民", diff: "medium", q: "看到同學在群組傳別人的偷拍出糗照，最恰當的做法是什麼？", opts: ["轉傳給別班看", "制止轉傳並提醒", "做成貼圖", "留言嘲笑"], ans: 2 },
+      { id: 17, category: "資訊安全與數位公民", diff: "hard", q: "創用 CC 授權標示「BY-NC」，代表使用素材時必須遵守什麼？", opts: ["姓名標示、非商業性", "禁止改作、須付費", "僅限台灣使用", "可隨意販售"], ans: 1 },
+      { id: 18, category: "資訊安全與數位公民", diff: "hard", q: "駭客把電腦檔案全部加密鎖死並要求比特幣贖金，這稱為什麼？", opts: ["DDoS 攻擊", "勒索軟體", "網路爬蟲", "廣告彈窗"], ans: 2 },
+      { id: 19, category: "資訊安全與數位公民", diff: "hard", q: "連接免密碼的公共 Wi-Fi 時，最應該避免進行哪項操作？", opts: ["查公車動態", "瀏覽新聞", "登入網路銀行", "看天氣預報"], ans: 3 },
+      { id: 20, category: "資訊安全與數位公民", diff: "hard", q: "關於「數位足跡」的敘述，下列何者正確？", opts: ["按刪除鍵就會消失", "按讚留言都會留紀錄", "只有電腦會留足跡", "無痕模式電信商查不到"], ans: 2 },
+
+      // 3. 閱讀理解與語文邏輯
+      { id: 21, category: "閱讀理解與語文邏輯", diff: "easy", q: "成語「畫蛇添足」主要用來比喻什麼行為？", opts: ["畫技高超", "多此一舉弄巧成拙", "做事細心", "動作迅速"], ans: 2 },
+      { id: 22, category: "閱讀理解與語文邏輯", diff: "easy", q: "「雖然下著大雨，但是運動會依然舉行。」這屬於哪種複句？", opts: ["因果關係", "轉折關係", "假設關係", "並列關係"], ans: 2 },
+      { id: 23, category: "閱讀理解與語文邏輯", diff: "easy", q: "下列哪一個成語用在「形容數學題目很難」最不恰當？", opts: ["艱深晦澀", "盤根錯節", "杞人憂天", "錯綜複雜"], ans: 3 },
+      { id: 24, category: "閱讀理解與語文邏輯", diff: "medium", q: "「欲窮千里目，更上一層樓」蘊含了什麼人生道理？", opts: ["房子蓋越高越好", "精益求精追求卓越", "視力不好要看遠方", "爬樓梯有益健康"], ans: 2 },
+      { id: 25, category: "閱讀理解與語文邏輯", diff: "medium", q: "「不在乎天長地久，只在乎曾經擁有」運用了哪種修辭？", opts: ["映襯", "誇飾", "擬人", "設問"], ans: 1 },
+      { id: 26, category: "閱讀理解與語文邏輯", diff: "medium", q: "讀文章想快速掌握核心主張，最應該重點閱讀哪兩個部分？", opts: ["標點與頁碼", "首段與末段", "所有形容詞", "註釋與目錄"], ans: 2 },
+      { id: 27, category: "閱讀理解與語文邏輯", diff: "hard", q: "孟子「舍魚而取熊掌」的比喻，最終想說明面對生死與道義時該如何？", opts: ["捨生取義", "挑選高價食材", "貪生怕死", "兩者皆放棄"], ans: 1 },
+      { id: 28, category: "閱讀理解與語文邏輯", diff: "hard", q: "甲說「會飛的都是鳥」，乙說「蝙蝠會飛但牠是哺乳類」，乙用了哪種反駁？", opts: ["舉出反例", "訴諸權威", "循環論證", "偷換概念"], ans: 1 },
+      { id: 29, category: "閱讀理解與語文邏輯", diff: "hard", q: "「服務態度『好』到等兩小時連水都沒喝到」，句中的「好」用了什麼修辭？", opts: ["雙關", "倒反（反諷）", "借代", "排比"], ans: 2 },
+      { id: 30, category: "閱讀理解與語文邏輯", diff: "hard", q: "「再多淨灘也只是揚湯止沸」，「揚湯止沸」的意思最接近哪個成語？", opts: ["治標不治本", "釜底抽薪", "一勞永逸", "水到渠成"], ans: 1 },
+
+      // 4. 數學思維與生活應用
+      { id: 31, category: "數學思維與生活應用", diff: "easy", q: "原價 500 元的衣服打「八折」，售價是多少元？", opts: ["80 元", "400 元", "420 元", "480 元"], ans: 2 },
+      { id: 32, category: "數學思維與生活應用", diff: "easy", q: "三角形其中兩個內角是 45 度與 65 度，第三個內角是多少度？", opts: ["60 度", "70 度", "80 度", "90 度"], ans: 2 },
+      { id: 33, category: "數學思維與生活應用", diff: "easy", q: "便利商店飲料「買一送一」，相當於打幾折？", opts: ["一折", "二折", "五折", "九折"], ans: 3 },
+      { id: 34, category: "數學思維與生活應用", diff: "medium", q: "全班 30 人，段考及格的有 24 人，請問及格率是多少？", opts: ["70%", "75%", "80%", "85%"], ans: 3 },
+      { id: 35, category: "數學思維與生活應用", diff: "medium", q: "比例尺 1 : 50,000 的地圖上距離 4 公分，實際距離是多少公里？", opts: ["0.2 公里", "2 公里", "20 公里", "200 公里"], ans: 2 },
+      { id: 36, category: "數學思維與生活應用", diff: "medium", q: "擲一枚公正硬幣兩次，兩次都出現「正面」的機率是多少？", opts: ["1/2", "1/3", "1/4", "3/4"], ans: 3 },
+      { id: 37, category: "數學思維與生活應用", diff: "hard", q: "商品先漲價 10%，隔天再打九折，最後價格與原價相比如何？", opts: ["一樣貴", "便宜 1%", "貴 1%", "便宜 10%"], ans: 2 },
+      { id: 38, category: "數學思維與生活應用", diff: "hard", q: "成績為 70、75、80、85、100 分，排除極端值影響該看哪個統計量？", opts: ["平均數", "中位數", "全距", "總和"], ans: 2 },
+      { id: 39, category: "數學思維與生活應用", diff: "hard", q: "同厚度的披薩，1 個 12 吋披薩的面積等於幾個 6 吋披薩？", opts: ["2 個", "3 個", "4 個", "6 個"], ans: 3 },
+      { id: 40, category: "數學思維與生活應用", diff: "hard", q: "細菌每 20 分鐘分裂一次（1變2），1 個細菌經過 2 小時後變幾個？", opts: ["12 個", "32 個", "64 個", "128 個"], ans: 3 },
+
+      // 5. 自然科學與實驗探究
+      { id: 41, category: "自然科學與實驗探究", diff: "easy", q: "植物進行光合作用時，主要需要吸收哪一種氣體？", opts: ["氮氣", "二氧化碳", "氫氣", "氦氣"], ans: 2 },
+      { id: 42, category: "自然科學與實驗探究", diff: "easy", q: "冰飲料瓶身外面出現小水珠，這是水蒸氣遇冷發生什麼現象？", opts: ["蒸發", "凝結", "昇華", "凝固"], ans: 2 },
+      { id: 43, category: "自然科學與實驗探究", diff: "easy", q: "發生地震時，室內避難最正確的三個保命步驟口訣是什麼？", opts: ["衝、逃、跳", "趴下、掩護、穩住", "開窗、關火、呼救", "搭電梯快逃"], ans: 2 },
+      { id: 44, category: "自然科學與實驗探究", diff: "medium", q: "實驗「光線對發芽的影響」時，兩組保持相同的水量與溫度稱為什麼變因？", opts: ["操作變因", "控制變因", "應變變因", "隨機變因"], ans: 2 },
+      { id: 45, category: "自然科學與實驗探究", diff: "medium", q: "台灣夏天午後常下又急又大的「西北雨」，屬於哪一種降雨類型？", opts: ["颱風雨", "對流雨", "鋒面雨", "地形雨"], ans: 2 },
+      { id: 46, category: "自然科學與實驗探究", diff: "medium", q: "家庭電路安裝「無熔絲開關」或保險絲，主要是為了防止什麼危險？", opts: ["電費算錯", "電流過大走火", "電壓不足", "停電無照明"], ans: 2 },
+      { id: 47, category: "自然科學與實驗探究", diff: "hard", q: "台灣位處哪兩個板塊的交界帶，因此地震非常頻繁？", opts: ["歐亞與太平洋板塊", "歐亞與菲律賓海板塊", "印澳與太平洋板塊", "北美與歐亞板塊"], ans: 2 },
+      { id: 48, category: "自然科學與實驗探究", diff: "hard", q: "太空人在月球面對面說話卻聽不到聲音，主要原因是什麼？", opts: ["引力太小", "真空缺乏傳聲介質", "溫度太低", "頭盔隔音太好"], ans: 2 },
+      { id: 49, category: "自然科學與實驗探究", diff: "hard", q: "鐵釘分別放入「純水」與「食鹽水」中，哪一杯生鏽得更快？", opts: ["純水", "食鹽水（含電解質）", "兩杯一樣快", "都不會生鏽"], ans: 2 },
+      { id: 50, category: "自然科學與實驗探究", diff: "hard", q: "疫苗能讓人體產生免疫力，主要是刺激免疫系統產生什麼？", opts: ["紅血球", "抗體與記憶細胞", "維生素", "消化酵素"], ans: 2 },
+
+      // 6. 環境永續與能源素養
+      { id: 51, category: "環境永續與能源素養", diff: "easy", q: "聯合國永續發展目標（SDGs）總共有幾項核心目標？", opts: ["10 項", "12 項", "17 項", "20 項"], ans: 3 },
+      { id: 52, category: "環境永續與能源素養", diff: "easy", q: "下列哪一種資源屬於「再生能源」？", opts: ["煤炭", "天然氣", "太陽能與風力", "石油"], ans: 3 },
+      { id: 53, category: "環境永續與能源素養", diff: "easy", q: "購買冷氣或冰箱時，選擇「能源效率分級」第幾級最省電？", opts: ["第 1 級", "第 3 級", "第 5 級", "無標示"], ans: 1 },
+      { id: 54, category: "環境永續與能源素養", diff: "medium", q: "產品從原料、製造、運輸到廢棄所產生的溫室氣體總量稱為什麼？", opts: ["碳足跡", "水足跡", "生態池", "食物里程"], ans: 1 },
+      { id: 55, category: "環境永續與能源素養", diff: "medium", q: "為了減少「食物里程」與運輸碳排放，飲食上最建議怎麼選擇？", opts: ["多吃空運進口水果", "選購在地當季食材", "只吃冷凍食品", "多買精美包裝零食"], ans: 2 },
+      { id: 56, category: "環境永續與能源素養", diff: "medium", q: "海洋中的塑膠微粒，最後可能透過什麼途徑回到人類體內？", opts: ["海水蒸發成雨", "食物鏈生物累積", "海風吹拂", "沙灘日光浴"], ans: 2 },
+      { id: 57, category: "環境永續與能源素養", diff: "hard", q: "企業假裝環保愛地球，實際製程卻嚴重污染，這種行銷手法稱為什麼？", opts: ["漂綠 Greenwashing", "碳中和", "循環經濟", "公平貿易"], ans: 1 },
+      { id: 58, category: "環境永續與能源素養", diff: "hard", q: "「2050 淨零排放」是指人為溫室氣體排放量與移除量達到什麼狀態？", opts: ["完全禁止排碳", "平衡抵銷（淨值為零）", "氣溫降到零度", "電費降為零元"], ans: 2 },
+      { id: 59, category: "環境永續與能源素養", diff: "hard", q: "強調透過重新設計與回收再製，讓資源零廢棄持續利用的是哪種經濟？", opts: ["線性經濟", "循環經濟", "共享經濟", "宅經濟"], ans: 2 },
+      { id: 60, category: "環境永續與能源素養", diff: "hard", q: "台灣西南部沿海過去因超抽地下水養殖，容易引發哪種環境災害？", opts: ["火山爆發", "地層下陷", "土石流", "沙塵暴"], ans: 2 },
+
+      // 7. 台灣史地與文化理解
+      { id: 61, category: "台灣史地與文化理解", diff: "easy", q: "台灣本島最高峰，同時也是東北亞最高峰的是哪一座山？", opts: ["阿里山", "玉山", "雪山", "合歡山"], ans: 2 },
+      { id: 62, category: "台灣史地與文化理解", diff: "easy", q: "每年農曆三月，台灣中南部最盛大的媽祖遶境進香活動發源於哪裡？", opts: ["台北龍山寺", "大甲鎮瀾宮", "高雄佛光山", "鹿港龍山寺"], ans: 2 },
+      { id: 63, category: "台灣史地與文化理解", diff: "easy", q: "以「飛魚季」與拼板舟文化聞名、居住在蘭嶼的原住民族是哪一族？", opts: ["阿美族", "泰雅族", "達悟族（雅美族）", "排灣族"], ans: 3 },
+      { id: 64, category: "台灣史地與文化理解", diff: "medium", q: "台灣河川普遍「坡陡流急」的主要地形原因是什麼？", opts: ["降雨量世界最低", "中央山脈高聳且距離短", "沒有水庫", "河川結冰"], ans: 2 },
+      { id: 65, category: "台灣史地與文化理解", diff: "medium", q: "17 世紀荷蘭聯合東印度公司佔領台灣時，以哪裡作為統治中心？", opts: ["淡水", "安平（熱蘭遮城）", "基隆", "鹿港"], ans: 2 },
+      { id: 66, category: "台灣史地與文化理解", diff: "medium", q: "客家飲食「酸、鹹、香」的特色，主要源自過去開墾山林的哪種需求？", opts: ["節省鹽巴", "補充鹽分與利於保存", "不產新鮮蔬菜", "受西方影響"], ans: 2 },
+      { id: 67, category: "台灣史地與文化理解", diff: "hard", q: "日治時期主持興建「嘉南大圳」與烏山頭水庫的技師是誰？", opts: ["後藤新平", "八田與一", "劉銘傳", "沈葆楨"], ans: 2 },
+      { id: 68, category: "台灣史地與文化理解", diff: "hard", q: "1920 年代蔣渭水等人成立「台灣文化協會」，主要用什麼方式改革社會？", opts: ["武裝革命", "演講與議會請願啟迪民智", "號召全民罷工", "尋求美國軍援"], ans: 2 },
+      { id: 69, category: "台灣史地與文化理解", diff: "hard", q: "台灣冬季時「北部陰雨、南部晴朗」，主要是受哪種季風與山脈阻擋影響？", opts: ["西南季風", "東北季風", "龍捲風", "焚風"], ans: 2 },
+      { id: 70, category: "台灣史地與文化理解", diff: "hard", q: "1987 年台灣宣布「解除戒嚴」，最重大的歷史意義是什麼？", opts: ["實施九年國教", "開放黨禁報禁邁向民主化", "加入聯合國", "開始興建高鐵"], ans: 2 },
+
+      // 8. 公民法治與人權素養
+      { id: 71, category: "公民法治與人權素養", diff: "easy", q: "在台灣，年滿幾歲即成為法律上的「完全行為能力人」（成年）？", opts: ["16 歲", "18 歲", "20 歲", "22 歲"], ans: 2 },
+      { id: 72, category: "公民法治與人權素養", diff: "easy", q: "台灣「五權分立」除了行政、立法、司法外，還包括哪兩權？", opts: ["教育、國防", "考試、監察", "經濟、外交", "交通、文化"], ans: 2 },
+      { id: 73, category: "公民法治與人權素養", diff: "easy", q: "看到行人正在穿越斑馬線時，汽機車駕駛依法應該怎麼做？", opts: ["按喇叭催促", "加速繞過", "暫停讓行人優先", "閃大燈提醒"], ans: 3 },
+      { id: 74, category: "公民法治與人權素養", diff: "medium", q: "聯合國《兒童權利公約》強調兒童是權利主體，下列何者「不屬於」其原則？", opts: ["禁止歧視", "兒童最佳利益", "免於參加考試", "兒童表意權"], ans: 3 },
+      { id: 75, category: "公民法治與人權素養", diff: "medium", q: "網購一般商品收到後，依《消費者保護法》幾天內可無條件退貨？", opts: ["3 天", "7 天", "15 天", "30 天"], ans: 2 },
+      { id: 76, category: "公民法治與人權素養", diff: "medium", q: "在網路公開留言辱罵同學「長得像豬」，最可能觸犯刑法哪一項罪名？", opts: ["竊盜罪", "公然侮辱罪", "侵占罪", "詐欺罪"], ans: 2 },
+      { id: 77, category: "公民法治與人權素養", diff: "hard", q: "13 歲學生故意打破鄰居玻璃，民事損害賠償責任應由誰負擔？", opts: ["完全不用賠", "法定代理人（父母）", "學校導師", "警察局"], ans: 2 },
+      { id: 78, category: "公民法治與人權素養", diff: "hard", q: "民主決策「少數服從多數」時，必須搭配什麼原則才能避免多數暴力？", opts: ["多數尊重少數", "少數不得發言", "輸家離開團體", "領導人獨裁"], ans: 1 },
+      { id: 79, category: "公民法治與人權素養", diff: "hard", q: "人民認為法律侵害憲法權利並窮盡訴訟後，可向哪個機關聲請釋憲？", opts: ["監察院", "憲法法庭（大法官）", "立法院", "行政院"], ans: 2 },
+      { id: 80, category: "公民法治與人權素養", diff: "hard", q: "台灣《國民法官法》讓一般國民參與重大刑案審理，主要目的是什麼？", opts: ["節省法官薪水", "納入多元經驗提升司法信賴", "取代所有律師", "體驗當警察"], ans: 2 },
+
+      // 9. 財經素養與理性消費
+      { id: 81, category: "財經素養與理性消費", diff: "easy", q: "區分「需要」與「想要」，下列哪一項最屬於「需要」？", opts: ["限量版球鞋", "每日均衡三餐", "遊戲虛擬造型", "偶像簽名海報"], ans: 2 },
+      { id: 82, category: "財經素養與理性消費", diff: "easy", q: "把零用錢存進銀行，銀行定期給你的額外報酬稱為什麼？", opts: ["稅金", "利息", "罰款", "手續費"], ans: 2 },
+      { id: 83, category: "財經素養與理性消費", diff: "easy", q: "使用「載具」儲存雲端發票，除了環保外還有什麼好處？", opts: ["購物打五折", "享有雲端發票專屬獎", "存款自動翻倍", "免費搭高鐵"], ans: 2 },
+      { id: 84, category: "財經素養與理性消費", diff: "medium", q: "做出選擇時，所放棄的其他選項中「價值最高」的那一個稱為什麼？", opts: ["沉沒成本", "機會成本", "原料成本", "固定成本"], ans: 2 },
+      { id: 85, category: "財經素養與理性消費", diff: "medium", q: "「通貨膨脹」導致物價普遍上漲時，手上的現金會發生什麼變化？", opts: ["購買力變強", "購買力變弱", "面額自動變大", "利率變為零"], ans: 2 },
+      { id: 86, category: "財經素養與理性消費", diff: "medium", q: "廣告宣稱「保證獲利、穩賺不賠、月息 20%」，這是哪種金融警訊？", opts: ["政府青年補助", "龐氏騙局投資詐騙", "銀行定存優惠", "穩健退休理財"], ans: 2 },
+      { id: 87, category: "財經素養與理性消費", diff: "hard", q: "理財名言「不要把雞蛋放在同一個籃子裡」，強調的是什麼原則？", opts: ["集中投資單一股票", "分散投資降低風險", "買蛋要分開裝", "把錢藏在家裡"], ans: 2 },
+      { id: 88, category: "財經素養與理性消費", diff: "hard", q: "信用卡帳單若每期只繳「最低應繳金額」，未繳餘額會啟動什麼？", opts: ["免費延後一年", "高利率循環利息", "信用分數大增", "餘額一筆勾銷"], ans: 2 },
+      { id: 89, category: "財經素養與理性消費", diff: "hard", q: "「複利」與「單利」最大的差別在於複利會怎麼計算？", opts: ["只有本金生利息", "利息滾入本金再生息", "利率永遠較低", "只能用於房貸"], ans: 2 },
+      { id: 90, category: "財經素養與理性消費", diff: "hard", q: "咖啡店推出「自備環保杯折 5 元」，這是運用經濟學的哪種概念？", opts: ["價格管制", "經濟誘因", "壟斷市場", "飢餓行銷"], ans: 2 },
+
+      // 10. 健康生活與情緒社交
+      { id: 91, category: "健康生活與情緒社交", diff: "easy", q: "國健署「我的餐盤」建議，每天早晚應該各喝一杯什麼飲品？", opts: ["珍珠奶茶", "乳品（鮮奶/無糖優酪乳）", "含糖汽水", "運動飲料"], ans: 2 },
+      { id: 92, category: "健康生活與情緒社交", diff: "easy", q: "預防近視的用眼「3010 原則」，是指用眼 30 分鐘要休息幾分鐘？", opts: ["5 分鐘", "10 分鐘", "20 分鐘", "30 分鐘"], ans: 2 },
+      { id: 93, category: "健康生活與情緒社交", diff: "easy", q: "發現朋友情緒低落常說「活著好累」，最適當的第一步陪伴是什麼？", opts: ["罵他想太多", "專心傾聽並尋求輔導協助", "假裝沒聽到", "把秘密告訴全班"], ans: 2 },
+      { id: 94, category: "健康生活與情緒社交", diff: "medium", q: "營養標示「每份熱量 200 大卡，本包裝含 3 份」，吃完一整包共有幾大卡？", opts: ["200 大卡", "300 大卡", "600 大卡", "203 大卡"], ans: 3 },
+      { id: 95, category: "健康生活與情緒社交", diff: "medium", q: "面對考試壓力焦慮失眠時，下列哪一種紓壓方式最健康有效？", opts: ["熬夜打電動", "深呼吸放鬆與適度運動", "狂吃高糖炸物", "撕掉課本不考"], ans: 2 },
+      { id: 96, category: "健康生活與情緒社交", diff: "medium", q: "人際溝通使用「我訊息（I-Message）」表達感受，最大的優點是什麼？", opts: ["讓對方感到內疚", "減少指責與防衛心理", "證明自己永遠對", "讓對方不敢說話"], ans: 2 },
+      { id: 97, category: "健康生活與情緒社交", diff: "hard", q: "網友要求傳送「私密照片」作為信任證明，這可能涉及哪種風險？", opts: ["遊戲外掛", "數位性剝削與影像外流", "網購糾紛", "著作權侵害"], ans: 2 },
+      { id: 98, category: "健康生活與情緒社交", diff: "hard", q: "依據台灣現行《菸害防制法》，關於「電子煙」的規定何者正確？", opts: ["可合法幫助戒菸", "全面禁止製造販賣及使用", "成年人可合法購買", "只有水蒸氣無害"], ans: 2 },
+      { id: 99, category: "健康生活與情緒社交", diff: "hard", q: "遇到朋友起鬨「不敢抽/喝就是膽小鬼」的同儕壓力，最成熟的回應是？", opts: ["勉為其難答應", "堅定拒絕並轉移話題離開", "大發脾氣絕交", "謊稱有傳染病"], ans: 2 },
+      { id: 100, category: "健康生活與情緒社交", diff: "hard", q: "青少年大腦負責理性的「前額葉」尚未完全成熟，情緒激動時更需練習什麼？", opts: ["隨心所欲發洩", "「停、看、聽」延遲反應", "放棄邏輯思考", "熬夜訓練大腦"], ans: 2 }
+    ];
+
+    // ==================== 全域遊戲狀態 ====================
+    let currentMode = null; // 'duel' or 'solo'
+    let pendingMode = null;
+    let roundQuestions = [];
+    let qIndex = 0;
+    let isLocked = false;
+    let isReadingQuestion = false;
+
+    // ==================== 語音朗讀引擎（TTS + 防呆超時） ====================
+    const speechState = {
+      token: 0,
+      timeoutId: null,
+      pausedSoloAccumSec: 0
+    };
+
+    function pickChineseVoice() {
+      if (!("speechSynthesis" in window)) return null;
+      const voices = window.speechSynthesis.getVoices() || [];
+      return (
+        voices.find(v => /zh-TW/i.test(v.lang)) ||
+        voices.find(v => /zh/i.test(v.lang)) ||
+        null
+      );
+    }
+
+    function stopQuestionSpeech() {
+      speechState.token++;
+      if (speechState.timeoutId) {
+        clearTimeout(speechState.timeoutId);
+        speechState.timeoutId = null;
+      }
+      isReadingQuestion = false;
+      if ("speechSynthesis" in window) {
+        try {
+          window.speechSynthesis.cancel();
+        } catch (err) {
+          // 忽略部分瀏覽器取消語音時的例外
+        }
+      }
+    }
+
+    function estimateFallbackMs(text) {
+      const len = (text || "").trim().length;
+      return Math.min(12000, Math.max(2500, len * 220 + 900));
+    }
+
+    function speakQuestionThenUnlock(text, onDone) {
+      stopQuestionSpeech();
+      const myToken = speechState.token;
+      isReadingQuestion = true;
+      let finished = false;
+
+      const finishOnce = () => {
+        if (finished || myToken !== speechState.token) return;
+        finished = true;
+        if (speechState.timeoutId) {
+          clearTimeout(speechState.timeoutId);
+          speechState.timeoutId = null;
+        }
+        isReadingQuestion = false;
+        onDone();
+      };
+
+      // 安全超時保護：避免不支援 TTS 或 onend 未觸發而卡死
+      speechState.timeoutId = setTimeout(finishOnce, estimateFallbackMs(text));
+
+      if (!("speechSynthesis" in window) || typeof SpeechSynthesisUtterance === "undefined") {
+        return;
+      }
+
+      try {
+        const utter = new SpeechSynthesisUtterance(text);
+        utter.lang = "zh-TW";
+        utter.rate = 1.02;
+        const voice = pickChineseVoice();
+        if (voice) utter.voice = voice;
+
+        utter.onend = finishOnce;
+        utter.onerror = finishOnce;
+
+        window.speechSynthesis.speak(utter);
+      } catch (err) {
+        finishOnce();
+      }
+    }
+
+    function renderReadingPlaceholder(containerId) {
+      const el = document.getElementById(containerId);
+      if (!el) return;
+      el.innerHTML = `
+        <div class="w-full py-6 px-4 rounded-2xl border-2 border-dashed border-indigo-300 bg-indigo-50/80 text-indigo-700 font-black text-center text-base md:text-lg animate-pulse">
+          🔊 題目朗讀中，請專心聆聽...
+        </div>
+      `;
+    }
+
+    // 雙人模式狀態
+    let duelState = {
+      p1Name: "玩家 1",
+      p2Name: "玩家 2",
+      p1Score: 0,
+      p2Score: 0,
+      p1Correct: 0,
+      p1Wrong: 0,
+      p2Correct: 0,
+      p2Wrong: 0,
+      timeLeft: 10,
+      timerId: null
+    };
+
+    // 單人模式狀態
+    let soloState = {
+      name: "挑戰者",
+      startTime: 0,
+      elapsedSec: 0,
+      timerId: null
+    };
+
+    // 空白排行榜（無任何預設假資料）
+    let demoLeaderboard = {
+      solo: [],
+      duel: []
+    };
+
+    // 初始化檢查是否已綁定 Google 試算表
+    window.addEventListener("DOMContentLoaded", () => {
+      if (CONFIG.SHEET_API_URL && CONFIG.SHEET_API_URL.startsWith("http")) {
+        document.getElementById("cloud-status-dot").className = "w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse";
+        document.getElementById("cloud-status-text").textContent = "已連線 Google 雲端試算表";
+      }
+      if ("speechSynthesis" in window) {
+        window.speechSynthesis.getVoices();
+      }
+    });
+
+    // ==================== 視圖切換與彈窗控制 ====================
+    function switchView(viewId) {
+      ["view-home", "view-duel", "view-solo", "view-result", "view-leaderboard"].forEach(id => {
+        const el = document.getElementById(id);
+        el.classList.add("hidden");
+        el.classList.remove("flex");
+      });
+      const target = document.getElementById(viewId);
+      target.classList.remove("hidden");
+      target.classList.add("flex");
+    }
+
+    function toggleHelpModal(show) {
+      const m = document.getElementById("modal-help");
+      m.classList.toggle("hidden", !show);
+      m.classList.toggle("flex", show);
+    }
+
+    function openNameModal(mode) {
+      pendingMode = mode;
+      const modal = document.getElementById("modal-name");
+      const soloGroup = document.getElementById("input-solo-group");
+      const duelGroup = document.getElementById("input-duel-group");
+      const title = document.getElementById("modal-name-title");
+
+      if (mode === "solo") {
+        title.textContent = "⏱️ 單人速度模式 — 請輸入姓名";
+        soloGroup.classList.remove("hidden");
+        duelGroup.classList.add("hidden");
+        duelGroup.classList.remove("grid");
+      } else {
+        title.textContent = "⚔️ 雙人對戰模式 — 請輸入雙方姓名";
+        soloGroup.classList.add("hidden");
+        duelGroup.classList.remove("hidden");
+        duelGroup.classList.add("grid");
+      }
+      modal.classList.remove("hidden");
+      modal.classList.add("flex");
+    }
+
+    function closeNameModal() {
+      const modal = document.getElementById("modal-name");
+      modal.classList.add("hidden");
+      modal.classList.remove("flex");
+    }
+
+    // ==================== 動態題目抽取（簡單2 + 中級2 + 困難3 = 7題） ====================
+    function generateRoundQuestions() {
+      const shuffle = arr => [...arr].sort(() => Math.random() - 0.5);
+      const easyPool = shuffle(QUESTION_BANK.filter(q => q.diff === "easy"));
+      const medPool  = shuffle(QUESTION_BANK.filter(q => q.diff === "medium"));
+      const hardPool = shuffle(QUESTION_BANK.filter(q => q.diff === "hard"));
+
+      const selected = [
+        ...easyPool.slice(0, 2),
+        ...medPool.slice(0, 2),
+        ...hardPool.slice(0, 3)
+      ];
+      return shuffle(selected);
+    }
+
+    // ==================== 啟動遊戲 ====================
+    async function confirmStartGame() {
+      closeNameModal();
+      stopQuestionSpeech();
+      roundQuestions = generateRoundQuestions();
+      qIndex = 0;
+      isLocked = false;
+      currentMode = pendingMode;
+
+      await initCameraAndHands();
+
+      if (currentMode === "duel") {
+        duelState.p1Name = document.getElementById("input-p1-name").value.trim() || "玩家 1";
+        duelState.p2Name = document.getElementById("input-p2-name").value.trim() || "玩家 2";
+        duelState.p1Score = 0;
+        duelState.p2Score = 0;
+        duelState.p1Correct = 0;
+        duelState.p1Wrong = 0;
+        duelState.p2Correct = 0;
+        duelState.p2Wrong = 0;
+
+        document.getElementById("p1-display-name").textContent = duelState.p1Name;
+        document.getElementById("p2-display-name").textContent = duelState.p2Name;
+        updateDuelScoreboard();
+        switchView("view-duel");
+        loadDuelQuestion();
+      } else {
+        soloState.name = document.getElementById("input-solo-name").value.trim() || "挑戰者";
+        soloState.elapsedSec = 0;
+        speechState.pausedSoloAccumSec = 0;
+        document.getElementById("solo-display-name").textContent = soloState.name;
+        document.getElementById("solo-timer-text").textContent = formatTime(0);
+        switchView("view-solo");
+        loadSoloQuestion();
+      }
+    }
+
+    function exitToHome() {
+      stopQuestionSpeech();
+      clearInterval(duelState.timerId);
+      clearInterval(soloState.timerId);
+      currentMode = null;
+      switchView("view-home");
+    }
+
+    function backToHomeFromResult() {
+      stopQuestionSpeech();
+      switchView("view-home");
+    }
+
+    // ==================== 雙人對戰核心邏輯 ====================
+    function renderDuelOptions(q) {
+      const optsContainer = document.getElementById("duel-options");
+      optsContainer.innerHTML = "";
+      q.opts.forEach((optText, idx) => {
+        const num = idx + 1;
+        const btn = document.createElement("button");
+        btn.id = `duel-opt-${num}`;
+        btn.className = "w-full text-left px-3.5 py-2 md:py-2.5 rounded-xl border-2 border-slate-300 bg-white hover:bg-slate-50 font-black text-base md:text-lg text-slate-800 transition-all flex items-center justify-between cursor-pointer";
+        btn.innerHTML = `<span><span class="inline-block w-6 h-6 rounded-md bg-slate-800 text-white text-center leading-6 text-xs mr-2">${num}</span>${optText}</span><span class="opt-badge text-xs font-black"></span>`;
+        btn.onclick = () => handleDuelAnswer(1, num);
+        optsContainer.appendChild(btn);
+      });
+    }
+
+    function startDuelCountdown() {
+      clearInterval(duelState.timerId);
+      const timerEl = document.getElementById("duel-timer-circle");
+      timerEl.textContent = String(duelState.timeLeft).padStart(2, "0");
+      timerEl.classList.remove("urgent-timer");
+
+      duelState.timerId = setInterval(() => {
+        duelState.timeLeft--;
+        timerEl.textContent = String(Math.max(0, duelState.timeLeft)).padStart(2, "0");
+        if (duelState.timeLeft <= 3 && duelState.timeLeft > 0) {
+          timerEl.classList.add("urgent-timer");
+        }
+        if (duelState.timeLeft <= 0) {
+          clearInterval(duelState.timerId);
+          handleDuelTimeout();
+        }
+      }, 1000);
+    }
+
+    function loadDuelQuestion() {
+      if (qIndex >= CONFIG.QUESTIONS_PER_ROUND) {
+        finishDuelGame();
+        return;
+      }
+      stopQuestionSpeech();
+      clearInterval(duelState.timerId);
+      isLocked = true;
+      resetGestureHold();
+      const q = roundQuestions[qIndex];
+
+      document.getElementById("duel-progress").textContent = `${qIndex + 1} / ${CONFIG.QUESTIONS_PER_ROUND}`;
+      document.getElementById("duel-category").textContent = q.category;
+      document.getElementById("duel-question-text").textContent = q.q;
+      document.getElementById("duel-status-banner").textContent = "🔊 題目朗讀中，請專心聆聽...";
+
+      duelState.timeLeft = CONFIG.DUEL_TIME_LIMIT;
+      const timerEl = document.getElementById("duel-timer-circle");
+      timerEl.textContent = String(duelState.timeLeft).padStart(2, "0");
+      timerEl.classList.remove("urgent-timer");
+
+      renderReadingPlaceholder("duel-options");
+
+      speakQuestionThenUnlock(q.q, () => {
+        if (currentMode !== "duel" || qIndex >= CONFIG.QUESTIONS_PER_ROUND) return;
+        renderDuelOptions(q);
+        isLocked = false;
+        document.getElementById("duel-status-banner").textContent = "搶答中！比出 1~4";
+        startDuelCountdown();
+      });
+    }
+
+    function handleDuelAnswer(playerNum, choiceNum) {
+      if (isLocked || isReadingQuestion || currentMode !== "duel") return;
+      isLocked = true;
+      stopQuestionSpeech();
+      clearInterval(duelState.timerId);
+
+      const q = roundQuestions[qIndex];
+      const isCorrect = (choiceNum === q.ans);
+      const pName = playerNum === 1 ? duelState.p1Name : duelState.p2Name;
+
+      if (playerNum === 1) {
+        if (isCorrect) {
+          duelState.p1Score += CONFIG.DUEL_CORRECT_SCORE;
+          duelState.p1Correct++;
+        } else {
+          duelState.p1Score += CONFIG.DUEL_WRONG_SCORE;
+          duelState.p1Wrong++;
+        }
+      } else {
+        if (isCorrect) {
+          duelState.p2Score += CONFIG.DUEL_CORRECT_SCORE;
+          duelState.p2Correct++;
+        } else {
+          duelState.p2Score += CONFIG.DUEL_WRONG_SCORE;
+          duelState.p2Wrong++;
+        }
+      }
+
+      updateDuelScoreboard();
+
+      const chosenBtn = document.getElementById(`duel-opt-${choiceNum}`);
+      const correctBtn = document.getElementById(`duel-opt-${q.ans}`);
+
+      if (isCorrect) {
+        chosenBtn.className = "w-full text-left px-3.5 py-2 md:py-2.5 rounded-xl border-2 border-emerald-600 bg-emerald-500 text-white font-black text-base md:text-lg flex items-center justify-between";
+        chosenBtn.querySelector(".opt-badge").textContent = `✔ ${pName} 答對 (+100)`;
+        document.getElementById("duel-status-banner").textContent = `🎉 ${pName} 搶答正確！`;
+      } else {
+        chosenBtn.className = "w-full text-left px-3.5 py-2 md:py-2.5 rounded-xl border-2 border-rose-600 bg-rose-500 text-white font-black text-base md:text-lg flex items-center justify-between animate-shake";
+        chosenBtn.querySelector(".opt-badge").textContent = `✘ ${pName} 答錯 (-50)`;
+        correctBtn.className = "w-full text-left px-3.5 py-2 md:py-2.5 rounded-xl border-2 border-emerald-600 bg-emerald-100 text-emerald-900 font-black text-base md:text-lg flex items-center justify-between";
+        correctBtn.querySelector(".opt-badge").textContent = "✔ 正確答案";
+        document.getElementById("duel-status-banner").textContent = `💥 ${pName} 答錯！正解為 ${q.ans}`;
+      }
+
+      setTimeout(() => {
+        if (currentMode !== "duel") return;
+        qIndex++;
+        loadDuelQuestion();
+      }, 2200);
+    }
+
+    function handleDuelTimeout() {
+      if (isLocked || isReadingQuestion || currentMode !== "duel") return;
+      isLocked = true;
+      stopQuestionSpeech();
+      const q = roundQuestions[qIndex];
+      const correctBtn = document.getElementById(`duel-opt-${q.ans}`);
+      if (correctBtn) {
+        correctBtn.className = "w-full text-left px-3.5 py-2 md:py-2.5 rounded-xl border-2 border-emerald-600 bg-emerald-100 text-emerald-900 font-black text-base md:text-lg flex items-center justify-between";
+        correctBtn.querySelector(".opt-badge").textContent = "✔ 正確答案";
+      }
+      document.getElementById("duel-status-banner").textContent = "⏰ 時間到！無人作答，公布正解";
+
+      setTimeout(() => {
+        if (currentMode !== "duel") return;
+        qIndex++;
+        loadDuelQuestion();
+      }, 2200);
+    }
+
+    function updateDuelScoreboard() {
+      document.getElementById("p1-score").textContent = duelState.p1Score;
+      document.getElementById("p2-score").textContent = duelState.p2Score;
+
+      const p1Crown = document.getElementById("p1-crown");
+      const p2Crown = document.getElementById("p2-crown");
+      if (duelState.p1Score > duelState.p2Score) {
+        p1Crown.classList.remove("hidden");
+        p2Crown.classList.add("hidden");
+      } else if (duelState.p2Score > duelState.p1Score) {
+        p2Crown.classList.remove("hidden");
+        p1Crown.classList.add("hidden");
+      } else {
+        p1Crown.classList.add("hidden");
+        p2Crown.classList.add("hidden");
+      }
+
+      const diff = duelState.p1Score - duelState.p2Score;
+      const clamped = Math.max(-500, Math.min(500, diff));
+      const p1Percent = 50 + (clamped / 1000) * 80;
+      document.getElementById("tug-of-war-bar").style.width = `${p1Percent}%`;
+    }
+
+    function finishDuelGame() {
+      stopQuestionSpeech();
+      clearInterval(duelState.timerId);
+      currentMode = null;
+      switchView("view-result");
+      document.getElementById("result-duel-box").classList.remove("hidden");
+      document.getElementById("result-duel-box").classList.add("grid");
+      document.getElementById("result-solo-box").classList.add("hidden");
+
+      document.getElementById("res-p1-name").textContent = duelState.p1Name;
+      document.getElementById("res-p1-score").textContent = duelState.p1Score;
+      document.getElementById("res-p1-correct").textContent = duelState.p1Correct;
+      document.getElementById("res-p1-wrong").textContent = duelState.p1Wrong;
+
+      document.getElementById("res-p2-name").textContent = duelState.p2Name;
+      document.getElementById("res-p2-score").textContent = duelState.p2Score;
+      document.getElementById("res-p2-correct").textContent = duelState.p2Correct;
+      document.getElementById("res-p2-wrong").textContent = duelState.p2Wrong;
+
+      let winnerName = "";
+      let winScore = 0;
+      if (duelState.p1Score > duelState.p2Score) {
+        winnerName = duelState.p1Name;
+        winScore = duelState.p1Score;
+        document.getElementById("result-title").textContent = `🎉 恭喜 ${winnerName} 獲勝！`;
+      } else if (duelState.p2Score > duelState.p1Score) {
+        winnerName = duelState.p2Name;
+        winScore = duelState.p2Score;
+        document.getElementById("result-title").textContent = `🎉 恭喜 ${winnerName} 獲勝！`;
+      } else {
+        winnerName = `${duelState.p1Name} & ${duelState.p2Name} (平手)`;
+        winScore = duelState.p1Score;
+        document.getElementById("result-title").textContent = "🤝 勢均力敵！雙方平手！";
+      }
+
+      const detail = `${duelState.p1Name} (${duelState.p1Score}) vs ${duelState.p2Name} (${duelState.p2Score})`;
+      saveScoreToCloud("duel", {
+        name: winnerName,
+        value: winScore,
+        detail: detail,
+        date: getTodayStr()
+      });
+    }
+
+    // ==================== 單人速度模式核心邏輯 ====================
+    function startSoloTimer() {
+      clearInterval(soloState.timerId);
+      soloState.startTime = performance.now();
+      const baseSec = speechState.pausedSoloAccumSec;
+      soloState.timerId = setInterval(() => {
+        soloState.elapsedSec = baseSec + (performance.now() - soloState.startTime) / 1000;
+        document.getElementById("solo-timer-text").textContent = formatTime(soloState.elapsedSec);
+      }, 30);
+    }
+
+    function pauseSoloTimer() {
+      clearInterval(soloState.timerId);
+      speechState.pausedSoloAccumSec = soloState.elapsedSec;
+    }
+
+    function formatTime(sec) {
+      const mins = Math.floor(sec / 60);
+      const rem = (sec % 60).toFixed(2).padStart(5, "0");
+      return `${String(mins).padStart(2, "0")}:${rem}`;
+    }
+
+    function renderSoloOptions(q) {
+      const optsContainer = document.getElementById("solo-options");
+      optsContainer.innerHTML = "";
+      q.opts.forEach((optText, idx) => {
+        const num = idx + 1;
+        const btn = document.createElement("button");
+        btn.id = `solo-opt-${num}`;
+        btn.className = "w-full text-left px-4 py-3 rounded-2xl border-2 border-slate-300 bg-white hover:bg-blue-50 font-black text-lg md:text-xl text-slate-800 transition-all flex items-center justify-between cursor-pointer";
+        btn.innerHTML = `<span><span class="inline-block w-7 h-7 rounded-lg bg-blue-600 text-white text-center leading-7 text-sm mr-2.5">${num}</span>${optText}</span><span class="opt-badge text-xs md:text-sm font-black"></span>`;
+        btn.onclick = () => handleSoloAnswer(num);
+        optsContainer.appendChild(btn);
+      });
+    }
+
+    function loadSoloQuestion() {
+      if (qIndex >= CONFIG.QUESTIONS_PER_ROUND) {
+        finishSoloGame();
+        return;
+      }
+      stopQuestionSpeech();
+      pauseSoloTimer();
+      isLocked = true;
+      resetGestureHold();
+      const q = roundQuestions[qIndex];
+
+      document.getElementById("solo-remaining").textContent = CONFIG.QUESTIONS_PER_ROUND - qIndex;
+      document.getElementById("solo-category").textContent = q.category;
+      document.getElementById("solo-question-text").textContent = q.q;
+
+      renderReadingPlaceholder("solo-options");
+
+      speakQuestionThenUnlock(q.q, () => {
+        if (currentMode !== "solo" || qIndex >= CONFIG.QUESTIONS_PER_ROUND) return;
+        renderSoloOptions(q);
+        isLocked = false;
+        startSoloTimer();
+      });
+    }
+
+    function handleSoloAnswer(choiceNum) {
+      if (isLocked || isReadingQuestion || currentMode !== "solo") return;
+      const q = roundQuestions[qIndex];
+      const btn = document.getElementById(`solo-opt-${choiceNum}`);
+      if (!btn) return;
+
+      if (choiceNum === q.ans) {
+        isLocked = true;
+        stopQuestionSpeech();
+        pauseSoloTimer();
+        btn.className = "w-full text-left px-4 py-3 rounded-2xl border-2 border-emerald-600 bg-emerald-500 text-white font-black text-lg md:text-xl flex items-center justify-between";
+        btn.querySelector(".opt-badge").textContent = "✔ 答對！";
+        setTimeout(() => {
+          if (currentMode !== "solo") return;
+          qIndex++;
+          loadSoloQuestion();
+        }, 550);
+      } else {
+        resetGestureHold();
+        btn.className = "w-full text-left px-4 py-3 rounded-2xl border-2 border-rose-500 bg-rose-100 text-rose-800 font-black text-lg md:text-xl flex items-center justify-between animate-shake";
+        btn.querySelector(".opt-badge").textContent = "✘ 答錯，請重選！";
+      }
+    }
+
+    function finishSoloGame() {
+      stopQuestionSpeech();
+      clearInterval(soloState.timerId);
+      currentMode = null;
+      const finalSec = Number(soloState.elapsedSec.toFixed(2));
+
+      switchView("view-result");
+      document.getElementById("result-duel-box").classList.add("hidden");
+      document.getElementById("result-duel-box").classList.remove("grid");
+      document.getElementById("result-solo-box").classList.remove("hidden");
+
+      document.getElementById("result-title").textContent = "⚡ 單人極速通關！";
+      document.getElementById("res-solo-name").textContent = soloState.name;
+      document.getElementById("res-solo-time").textContent = `${finalSec.toFixed(2)} 秒`;
+
+      saveScoreToCloud("solo", {
+        name: soloState.name,
+        value: finalSec,
+        detail: "7題全對",
+        date: getTodayStr()
+      });
+    }
+
+    function getTodayStr() {
+      const d = new Date();
+      return `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, "0")}/${String(d.getDate()).padStart(2, "0")}`;
+    }
+
+    // ==================== 鍵盤快捷鍵備援 ====================
+    window.addEventListener("keydown", e => {
+      if (isLocked || isReadingQuestion) return;
+      const key = e.key;
+      if (currentMode === "duel") {
+        if (["1", "2", "3", "4"].includes(key)) handleDuelAnswer(1, Number(key));
+        if (key === "7") handleDuelAnswer(2, 1);
+        if (key === "8") handleDuelAnswer(2, 2);
+        if (key === "9") handleDuelAnswer(2, 3);
+        if (key === "0") handleDuelAnswer(2, 4);
+      } else if (currentMode === "solo") {
+        if (["1", "2", "3", "4"].includes(key)) handleSoloAnswer(Number(key));
+      }
+    });
+
+    // ==================== MediaPipe 攝影機與比數字手勢辨識 ====================
+    let cameraStarted = false;
+    let handsDetector = null;
+    let holdState = {
+      p1Digit: 0, p1Start: 0,
+      p2Digit: 0, p2Start: 0,
+      soloDigit: 0, soloStart: 0
+    };
+
+    function resetGestureHold() {
+      holdState = { p1Digit: 0, p1Start: 0, p2Digit: 0, p2Start: 0, soloDigit: 0, soloStart: 0 };
+      ["p1-hold-bar", "p2-hold-bar", "solo-hold-bar"].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.style.width = "0%";
+      });
+    }
+
+    async function initCameraAndHands() {
+      if (cameraStarted) return;
+      const video = document.getElementById("webcam-video");
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 }, audio: false });
+        video.srcObject = stream;
+        await video.play();
+        cameraStarted = true;
+
+        handsDetector = new Hands({
+          locateFile: file => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+        });
+        handsDetector.setOptions({
+          maxNumHands: 2,
+          modelComplexity: 1,
+          minDetectionConfidence: 0.65,
+          minTrackingConfidence: 0.6
+        });
+        handsDetector.onResults(onHandsResults);
+
+        const processLoop = async () => {
+          if (video.readyState >= 2) {
+            drawMirroredFeeds(video);
+            if (currentMode) {
+              await handsDetector.send({ image: video });
+            }
+          }
+          requestAnimationFrame(processLoop);
+        };
+        processLoop();
+      } catch (err) {
+        console.warn("鏡頭無法啟動，切換為鍵盤/滑鼠操作模式：", err);
+        ["p1-cam-fallback", "p2-cam-fallback", "solo-cam-fallback"].forEach(id => {
+          document.getElementById(id).classList.remove("hidden");
+        });
+      }
+    }
+
+    function drawMirroredFeeds(video) {
+      const vw = video.videoWidth;
+      const vh = video.videoHeight;
+      if (!vw || !vh) return;
+
+      if (currentMode === "duel") {
+        const c1 = document.getElementById("canvas-p1");
+        c1.width = vw / 2;
+        c1.height = vh;
+        const ctx1 = c1.getContext("2d");
+        ctx1.save();
+        ctx1.translate(c1.width, 0);
+        ctx1.scale(-1, 1);
+        ctx1.drawImage(video, vw / 2, 0, vw / 2, vh, 0, 0, c1.width, c1.height);
+        ctx1.restore();
+
+        const c2 = document.getElementById("canvas-p2");
+        c2.width = vw / 2;
+        c2.height = vh;
+        const ctx2 = c2.getContext("2d");
+        ctx2.save();
+        ctx2.translate(c2.width, 0);
+        ctx2.scale(-1, 1);
+        ctx2.drawImage(video, 0, 0, vw / 2, vh, 0, 0, c2.width, c2.height);
+        ctx2.restore();
+      } else if (currentMode === "solo") {
+        const cs = document.getElementById("canvas-solo");
+        cs.width = vw;
+        cs.height = vh;
+        const ctxs = cs.getContext("2d");
+        ctxs.save();
+        ctxs.translate(cs.width, 0);
+        ctxs.scale(-1, 1);
+        ctxs.drawImage(video, 0, 0, vw, vh);
+        ctxs.restore();
+      }
+    }
+
+    function countExtendedFingers(landmarks) {
+      let count = 0;
+      const tips = [8, 12, 16, 20];
+      const pips = [6, 10, 14, 18];
+      for (let i = 0; i < 4; i++) {
+        if (landmarks[tips[i]].y < landmarks[pips[i]].y) count++;
+      }
+      return count;
+    }
+
+    function onHandsResults(results) {
+      if (!currentMode || isLocked || isReadingQuestion) return;
+      const now = performance.now();
+      const lms = results.multiHandLandmarks || [];
+
+      if (currentMode === "solo") {
+        let detected = 0;
+        if (lms.length > 0) {
+          const c = countExtendedFingers(lms[0]);
+          if (c >= 1 && c <= 4) detected = c;
+        }
+        updateHoldLogic("solo", detected, now);
+      } else if (currentMode === "duel") {
+        let p1Detected = 0;
+        let p2Detected = 0;
+        lms.forEach(lm => {
+          const wristX = lm[0].x;
+          const c = countExtendedFingers(lm);
+          if (c >= 1 && c <= 4) {
+            if (wristX > 0.5) p1Detected = c;
+            else p2Detected = c;
+          }
+        });
+        updateHoldLogic("p1", p1Detected, now);
+        updateHoldLogic("p2", p2Detected, now);
+      }
+    }
+
+    function updateHoldLogic(who, digit, now) {
+      const textEl = document.getElementById(`${who}-gesture-text`);
+      const barEl = document.getElementById(`${who}-hold-bar`);
+
+      if (digit >= 1 && digit <= 4) {
+        textEl.textContent = `手勢已識別：${digit}`;
+        if (holdState[`${who}Digit`] === digit) {
+          const elapsed = now - holdState[`${who}Start`];
+          const pct = Math.min(100, (elapsed / CONFIG.GESTURE_HOLD_MS) * 100);
+          barEl.style.width = `${pct}%`;
+          if (elapsed >= CONFIG.GESTURE_HOLD_MS) {
+            resetGestureHold();
+            if (who === "solo") handleSoloAnswer(digit);
+            if (who === "p1") handleDuelAnswer(1, digit);
+            if (who === "p2") handleDuelAnswer(2, digit);
+          }
+        } else {
+          holdState[`${who}Digit`] = digit;
+          holdState[`${who}Start`] = now;
+          barEl.style.width = "10%";
+        }
+      } else {
+        textEl.textContent = "等待比出 1~4";
+        holdState[`${who}Digit`] = 0;
+        barEl.style.width = "0%";
+      }
+    }
+
+    // ==================== 免費 Google 試算表雲端排行榜串接 ====================
+    let activeRankTab = "solo";
+
+    function openLeaderboard() {
+      stopQuestionSpeech();
+      switchView("view-leaderboard");
+      switchRankTab("solo");
+    }
+
+    function switchRankTab(tab) {
+      activeRankTab = tab;
+      const btnSolo = document.getElementById("tab-solo-rank");
+      const btnDuel = document.getElementById("tab-duel-rank");
+      const thead = document.getElementById("rank-table-head");
+
+      if (tab === "solo") {
+        btnSolo.className = "py-4 rounded-2xl font-black text-xl text-white bg-blue-600 shadow-md cursor-pointer";
+        btnDuel.className = "py-4 rounded-2xl font-black text-xl text-emerald-800 bg-emerald-100 hover:bg-emerald-200 cursor-pointer";
+        thead.innerHTML = `
+          <th class="py-3 px-4">名次</th>
+          <th class="py-3 px-4">玩家姓名</th>
+          <th class="py-3 px-4">通關時間</th>
+          <th class="py-3 px-4">遊玩日期</th>
+        `;
+      } else {
+        btnDuel.className = "py-4 rounded-2xl font-black text-xl text-white bg-emerald-600 shadow-md cursor-pointer";
+        btnSolo.className = "py-4 rounded-2xl font-black text-xl text-blue-800 bg-blue-100 hover:bg-blue-200 cursor-pointer";
+        thead.innerHTML = `
+          <th class="py-3 px-4">名次</th>
+          <th class="py-3 px-4">勝出玩家</th>
+          <th class="py-3 px-4">最高得分</th>
+          <th class="py-3 px-4">對戰紀錄</th>
+          <th class="py-3 px-4">遊玩日期</th>
+        `;
+      }
+      loadLeaderboardData(tab);
+    }
+
+    async function saveScoreToCloud(mode, record) {
+      demoLeaderboard[mode].push(record);
+
+      if (!CONFIG.SHEET_API_URL || !CONFIG.SHEET_API_URL.startsWith("http")) return;
+
+      try {
+        await fetch(CONFIG.SHEET_API_URL, {
+          method: "POST",
+          mode: "no-cors",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ mode, ...record })
+        });
+      } catch (err) {
+        console.error("寫入 Google 試算表失敗：", err);
+      }
+    }
+
+    async function loadLeaderboardData(mode) {
+      const tbody = document.getElementById("rank-table-body");
+      const loading = document.getElementById("rank-loading");
+      tbody.innerHTML = "";
+      loading.classList.remove("hidden");
+
+      let list = [];
+      if (CONFIG.SHEET_API_URL && CONFIG.SHEET_API_URL.startsWith("http")) {
+        try {
+          const res = await fetch(`${CONFIG.SHEET_API_URL}?mode=${mode}`);
+          const data = await res.json();
+          list = data.records || [];
+        } catch (err) {
+          console.error("讀取雲端排行榜失敗，改用本地資料：", err);
+          list = [...demoLeaderboard[mode]];
+        }
+      } else {
+        list = [...demoLeaderboard[mode]];
+      }
+
+      loading.classList.add("hidden");
+
+      if (mode === "solo") {
+        list.sort((a, b) => Number(a.value) - Number(b.value));
+      } else {
+        list.sort((a, b) => Number(b.value) - Number(a.value));
+      }
+
+      if (list.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="5" class="text-center py-10 text-slate-400">目前尚無紀錄，快去搶下第一名吧！</td></tr>`;
+        return;
+      }
+
+      list.slice(0, 20).forEach((item, idx) => {
+        const rank = idx + 1;
+        const medal = rank === 1 ? "🥇" : rank === 2 ? "🥈" : rank === 3 ? "🥉" : `#${rank}`;
+        const tr = document.createElement("tr");
+        tr.className = "hover:bg-slate-50 transition-colors";
+
+        if (mode === "solo") {
+          tr.innerHTML = `
+            <td class="py-3.5 px-4 font-black text-xl">${medal}</td>
+            <td class="py-3.5 px-4 text-slate-800">${escapeHtml(item.name)}</td>
+            <td class="py-3.5 px-4 text-blue-600 font-black">${Number(item.value).toFixed(2)} 秒</td>
+            <td class="py-3.5 px-4 text-slate-400 text-sm">${escapeHtml(item.date || "")}</td>
+          `;
+        } else {
+          tr.innerHTML = `
+            <td class="py-3.5 px-4 font-black text-xl">${medal}</td>
+            <td class="py-3.5 px-4 text-slate-800">${escapeHtml(item.name)}</td>
+            <td class="py-3.5 px-4 text-emerald-600 font-black">${item.value} 分</td>
+            <td class="py-3.5 px-4 text-slate-500 text-sm">${escapeHtml(item.detail || "")}</td>
+            <td class="py-3.5 px-4 text-slate-400 text-sm">${escapeHtml(item.date || "")}</td>
+          `;
+        }
+        tbody.appendChild(tr);
+      });
+    }
+
+    function escapeHtml(str) {
+      return String(str).replace(/[&<>"']/g, m => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+      }[m]));
+    }
+  </script>
+</body>
+</html>
